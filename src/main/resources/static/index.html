@@ -33,16 +33,28 @@
     button { min-height: 45px; border: 0; border-radius: 9px; padding: 0 18px; color: white; background: #455ee9; font: inherit; font-size: .91rem; font-weight: 700; cursor: pointer; box-shadow: 0 5px 12px #455ee929; transition: background .15s, transform .15s; }
     button:hover { background: #354ed3; transform: translateY(-1px); }
     button:focus-visible { outline: 3px solid #aab5ff; outline-offset: 2px; }
+    button:disabled { cursor: wait; transform: none; }
+    .spinner { width: 16px; height: 16px; border: 2px solid #ffffff66; border-top-color: #fff; border-radius: 50%; animation: spin .8s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
     .primary-button { display: flex; width: 100%; align-items: center; justify-content: center; gap: 8px; margin-top: 21px; }
     .secondary { min-height: 38px; padding: 0 13px; background: #eef1ff; color: #3e53c7; box-shadow: none; }
     .secondary:hover { background: #e1e6ff; }
     .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 18px; padding: 12px; border: 1px solid #e6eaff; border-radius: 11px; background: #f8f9ff; }
+    .row[hidden] { display: none; }
     .result { flex: 1; min-width: 140px; overflow-wrap: anywhere; color: #354ed3; font-weight: 650; text-decoration: none; }
     .result:hover { text-decoration: underline; }
     #stats-form { align-items: stretch; }
     #stats-code { flex: 1; min-width: 160px; }
     #stats-form button { align-self: stretch; }
     pre { overflow-x: auto; margin: 14px 0 0; padding: 15px; border: 1px solid #edf0f6; border-radius: 10px; color: #46536b; background: #fafbfe; font: .82rem/1.65 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .total { margin: 20px 0 4px; color: #8993a7; font-size: .87rem; }
+    .total strong { display: block; color: #455ee9; font-size: 2.6rem; line-height: 1.1; }
+    .target { color: #354ed3; font-size: .84rem; overflow-wrap: anywhere; }
+    h3 { margin: 22px 0 8px; font-size: .87rem; }
+    .bar { display: grid; grid-template-columns: 110px 1fr 32px; align-items: center; gap: 10px; margin-top: 7px; font-size: .82rem; overflow-wrap: anywhere; }
+    .track { height: 8px; border-radius: 8px; background: #eef1ff; }
+    .fill { height: 100%; border-radius: 8px; background: #455ee9; }
+    .empty { margin: 0; color: #8993a7; font-size: .82rem; }
     .message { min-height: 1.35em; margin-top: 11px; color: #b42318; font-size: .86rem; }
     .footer { margin-top: 25px; color: #9aa3b4; font-size: .78rem; text-align: center; }
     @media (max-width: 560px) { body { padding: 20px 14px 36px; } .topbar { margin-bottom: 42px; } .top-note { font-size: .72rem; } .card { padding: 21px 18px; } .optional-fields { grid-template-columns: 1fr; gap: 0; } #stats-form { flex-direction: column; } #stats-form button { width: 100%; } }
@@ -66,7 +78,7 @@
   <section class="card">
     <div class="card-heading"><span class="icon">▥</span><div><h2>Link analytics</h2><p>Check clicks, referrers, and device types.</p></div></div>
     <form id="stats-form" class="row"><input id="stats-code" aria-label="Short code" placeholder="Enter a short code" required><button type="submit">View stats</button></form>
-    <pre id="stats-result"></pre><div id="stats-message" class="message" role="status"></div>
+    <div id="stats-result"></div><div id="stats-message" class="message" role="status"></div>
   </section>
   <div class="footer">Fast, simple link sharing — all in one place.</div>
 </main>
@@ -81,6 +93,11 @@
     const alias = document.querySelector('#customAlias').value.trim();
     if (alias) body.customAlias = alias;
     if (expiry) body.expiryDays = Number(expiry);
+    const button = form.querySelector('button');
+    const oldText = button.innerHTML;
+    button.disabled = true;
+    button.innerHTML = '<span class="spinner" aria-hidden="true"></span> Creating link…';
+    document.querySelector('#short-result').hidden = true;
     try {
       const response = await fetch('/api/shorten', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       const data = await response.json();
@@ -88,21 +105,63 @@
       const link = document.querySelector('#short-link');
       link.href = data.shortUrl; link.textContent = data.shortUrl;
       document.querySelector('#short-result').hidden = false;
-    } catch (error) { message.textContent = error.message; }
+    } catch (error) {
+      message.textContent = error.message;
+    } finally {
+      button.disabled = false;
+      button.innerHTML = oldText;
+    }
   });
   document.querySelector('#copy-button').addEventListener('click', async () => {
     await navigator.clipboard.writeText(document.querySelector('#short-link').href);
     document.querySelector('#short-message').textContent = 'Link copied.';
   });
+  function add(parent, tag, className, text) {
+    const element = document.createElement(tag);
+    element.className = className;
+    element.textContent = text;
+    parent.append(element);
+    return element;
+  }
+  function addBars(box, title, counts) {
+    add(box, 'h3', '', title);
+    const entries = Object.entries(counts);
+    if (entries.length === 0) {
+      add(box, 'p', 'empty', 'No data yet');
+      return;
+    }
+    const max = Math.max(...Object.values(counts));
+    for (const [name, count] of entries) {
+      const row = add(box, 'div', 'bar', '');
+      add(row, 'span', '', name);
+      const track = add(row, 'div', 'track', '');
+      add(track, 'div', 'fill', '').style.width = (count / max * 100) + '%';
+      add(row, 'span', '', count);
+    }
+  }
+  function showStats(data) {
+    const box = document.querySelector('#stats-result');
+    box.textContent = '';
+    const total = add(box, 'div', 'total', 'Total clicks');
+    add(total, 'strong', '', data.totalClicks);
+    const link = add(box, 'a', 'target', data.longUrl);
+    link.href = data.longUrl;
+    link.target = '_blank';
+    link.rel = 'noopener';
+    addBars(box, 'Clicks per day', data.clicksPerDay);
+    addBars(box, 'Top referrers', data.topReferrers);
+    addBars(box, 'Devices', data.deviceBreakdown);
+  }
   document.querySelector('#stats-form').addEventListener('submit', async (event) => {
     event.preventDefault();
     const code = document.querySelector('#stats-code').value.trim();
     const message = document.querySelector('#stats-message'); message.textContent = '';
+    document.querySelector('#stats-result').textContent = '';
     try {
       const response = await fetch('/api/stats/' + encodeURIComponent(code));
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Could not load stats');
-      document.querySelector('#stats-result').textContent = JSON.stringify(data, null, 2);
+      showStats(data);
     } catch (error) { message.textContent = error.message; }
   });
 </script>
