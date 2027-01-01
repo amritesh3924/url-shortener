@@ -55,6 +55,8 @@
     .track { height: 8px; border-radius: 8px; background: #eef1ff; }
     .fill { height: 100%; border-radius: 8px; background: #455ee9; }
     .empty { margin: 0; color: #8993a7; font-size: .82rem; }
+    #qr-code { flex-basis: 100%; display: flex; justify-content: center; }
+    #qr-code img, #qr-code canvas { padding: 10px; background: #fff; border-radius: 8px; }
     .message { min-height: 1.35em; margin-top: 11px; color: #b42318; font-size: .86rem; }
     .footer { margin-top: 25px; color: #9aa3b4; font-size: .78rem; text-align: center; }
     @media (max-width: 560px) { body { padding: 20px 14px 36px; } .topbar { margin-bottom: 42px; } .top-note { font-size: .72rem; } .card { padding: 21px 18px; } .optional-fields { grid-template-columns: 1fr; gap: 0; } #stats-form { flex-direction: column; } #stats-form button { width: 100%; } }
@@ -72,7 +74,7 @@
       <div><label for="expiryDays">Expires in days <span class="top-note">(optional)</span></label><input id="expiryDays" type="number" min="1" placeholder="No expiry"></div></div>
       <button class="primary-button" type="submit">Shorten URL <span aria-hidden="true">→</span></button>
     </form>
-    <div id="short-result" class="row" hidden><a id="short-link" class="result"></a><button class="secondary" id="copy-button" type="button">Copy</button></div>
+    <div id="short-result" class="row" hidden><a id="short-link" class="result"></a><button class="secondary" id="copy-button" type="button">Copy</button><div id="qr-code"></div></div>
     <div id="short-message" class="message" role="status"></div>
   </section>
   <section class="card">
@@ -82,7 +84,24 @@
   </section>
   <div class="footer">Fast, simple link sharing — all in one place.</div>
 </main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <script>
+  function friendly(error) {
+    if (error instanceof TypeError) {
+      return "Couldn't reach the server. Check your internet and try again.";
+    }
+    if (error instanceof SyntaxError) {
+      return 'The server is having trouble. Try again in a minute.';
+    }
+    return error.message;
+  }
+  function showQr(url) {
+    const box = document.querySelector('#qr-code');
+    box.textContent = '';
+    if (window.QRCode) {
+      new QRCode(box, { text: url, width: 140, height: 140 });
+    }
+  }
   const form = document.querySelector('#shorten-form');
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -101,20 +120,31 @@
     try {
       const response = await fetch('/api/shorten', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       const data = await response.json();
+      if (response.status === 409) throw new Error('That alias is already taken. Try another.');
+      if (response.status === 429) throw new Error('Too many requests. Wait a minute and try again.');
       if (!response.ok) throw new Error(data.error || 'Could not shorten URL');
       const link = document.querySelector('#short-link');
       link.href = data.shortUrl; link.textContent = data.shortUrl;
       document.querySelector('#short-result').hidden = false;
+      showQr(data.shortUrl);
     } catch (error) {
-      message.textContent = error.message;
+      message.textContent = friendly(error);
     } finally {
       button.disabled = false;
       button.innerHTML = oldText;
     }
   });
-  document.querySelector('#copy-button').addEventListener('click', async () => {
-    await navigator.clipboard.writeText(document.querySelector('#short-link').href);
-    document.querySelector('#short-message').textContent = 'Link copied.';
+  document.querySelector('#copy-button').addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    try {
+      await navigator.clipboard.writeText(document.querySelector('#short-link').href);
+      button.textContent = 'Copied ✓';
+    } catch (error) {
+      button.textContent = 'Copy failed';
+    }
+    setTimeout(() => {
+      button.textContent = 'Copy';
+    }, 2000);
   });
   function add(parent, tag, className, text) {
     const element = document.createElement(tag);
@@ -160,9 +190,10 @@
     try {
       const response = await fetch('/api/stats/' + encodeURIComponent(code));
       const data = await response.json();
+      if (response.status === 404) throw new Error('No link found with that code.');
       if (!response.ok) throw new Error(data.error || 'Could not load stats');
       showStats(data);
-    } catch (error) { message.textContent = error.message; }
+    } catch (error) { message.textContent = friendly(error); }
   });
 </script>
 </body>
